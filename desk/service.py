@@ -7,6 +7,9 @@ from desk.install import find_install_receipt, initialize_installations, install
 from desk.listen import resolve_installed_path
 from desk.lock import apply_opening
 from desk.patch import describe_patch, initialize_patches, load_patch
+from handover.desk import (
+    initialize_rechecks, mark_handover, perform_recheck, send_recheck,
+)
 from http_api import JsonHandler, JsonServer
 from monitor.finish import finish_checks, initialize_finishes, load_finish
 from monitor.journal import record_listening
@@ -19,8 +22,10 @@ class DeskHandler(JsonHandler):
         '/install': ('install', True), '/install-receipt': ('installation', False),
         '/apply-opening': ('opening', True), '/patch': ('patch', False),
         '/listen-path': ('listen_path', False), '/listen': ('listen', True),
-        '/listening-receipt': ('listening_receipt', False), '/finish': ('finish', True),
+        '/listening-receipt': ('listening_receipt', False), '/finish': ('finish_checks', True),
         '/finish-receipt': ('finish_receipt', False),
+        '/recheck/send': ('recheck_send', True), '/recheck/perform': ('recheck_perform', True),
+        '/handover/mark': ('handover_mark', True),
     }
 
     @property
@@ -71,7 +76,7 @@ class DeskHandler(JsonHandler):
             fail(404, 'listening_receipt_not_found')
         return receipt
 
-    def finish(self, db, payload):
+    def finish_checks(self, db, payload):
         fields(payload, ('session', 'operation'))
         return finish_checks(db, self.desk, self.key, identifier(payload['session'], 'session'), payload['operation'])
 
@@ -83,6 +88,24 @@ class DeskHandler(JsonHandler):
             fail(404, 'finish_not_found')
         return {'finish': envelope, 'records': list_listening_receipts(db, session, envelope['data']['last_sequence'])}
 
+    def recheck_send(self, db, payload):
+        fields(payload, ('session', 'operation', 'target', 'channel'))
+        return send_recheck(
+            db, self.desk, self.key, identifier(payload['session'], 'session'),
+            payload['operation'], payload['target'], payload['channel'],
+        )
+
+    def recheck_perform(self, db, payload):
+        fields(payload, ('session', 'order', 'db'), ('command',))
+        return perform_recheck(
+            db, self.desk, self.key, identifier(payload['session'], 'session'),
+            payload['order'], payload['db'], payload.get('command'),
+        )
+
+    def handover_mark(self, db, payload):
+        fields(payload, ('command',))
+        return mark_handover(db, self.desk, self.key, payload['command'])
+
 
 def serve_desk(db_path, desk, key_hex, port=0):
     desk = identifier(desk, 'desk')
@@ -93,6 +116,7 @@ def serve_desk(db_path, desk, key_hex, port=0):
         initialize_installations(db)
         initialize_listening_receipts(db)
         initialize_finishes(db)
+        initialize_rechecks(db)
     return JsonServer(port, DeskHandler, db_path, desk=desk, key=key)
 
 

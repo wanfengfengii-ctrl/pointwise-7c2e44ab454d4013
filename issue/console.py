@@ -9,6 +9,10 @@ from archive.intake import initialize_intake, receive_materials
 from archive.provenance import load_archive_context
 from archive.retrieve import retrieve_volume
 from archive.seal import initialize_volumes, seal_session
+from handover.console import (
+    initialize_handovers, load_handover_volume, receive_handover_materials,
+    seal_handover, start_handover,
+)
 from http_api import JsonHandler, JsonServer, RawJSON
 from issue.admission import initialize_openings, load_opening, open_session
 from issue.orders import initialize_orders, issue_orders, load_active_orders, orders_for_round
@@ -29,6 +33,8 @@ class ConsoleHandler(JsonHandler):
         '/install-receipt': ('return_receipt', True), '/install-receipts': ('receipts', False),
         '/open': ('open_session', True), '/opening': ('opening', False),
         '/intake': ('intake', True), '/seal': ('seal', True), '/volume': ('volume', False),
+        '/handover/start': ('handover_start', True), '/handover/seal': ('handover_seal', True),
+        '/handover/volume': ('handover_volume', False),
     }
 
     @property
@@ -107,6 +113,27 @@ class ConsoleHandler(JsonHandler):
         fields(payload, ('volume_id',))
         return RawJSON(retrieve_volume(db, payload['volume_id']).body)
 
+    def handover_start(self, db, payload):
+        fields(payload, ('session', 'handover'))
+        session = identifier(payload['session'], 'session')
+        context = load_archive_context(db, session)
+        return {'commands': start_handover(db, self.keys, context, session, payload['handover'])}
+
+    def handover_seal(self, db, payload):
+        fields(payload, ('session', 'handover'), ('marks', 'orders', 'performed'))
+        session = identifier(payload['session'], 'session')
+        handover = identifier(payload['handover'], 'handover')
+        context = load_archive_context(db, session)
+        receive_handover_materials(
+            db, context, self.keys, session, handover,
+            payload.get('marks', []), payload.get('orders', []), payload.get('performed', []),
+        )
+        return seal_handover(db, context, session, handover)
+
+    def handover_volume(self, db, payload):
+        fields(payload, ('volume_id',))
+        return RawJSON(load_handover_volume(db, payload['volume_id']))
+
 
 def serve_console(db_path, key_values, port=0):
     if type(key_values) is not dict or len(key_values) != 2:
@@ -119,6 +146,7 @@ def serve_console(db_path, key_values, port=0):
         for initialize in (
             initialize_drafts, initialize_revisions, initialize_sessions, initialize_orders,
             initialize_returned_receipts, initialize_openings, initialize_intake, initialize_volumes,
+            initialize_handovers,
         ):
             initialize(db)
     return JsonServer(port, ConsoleHandler, db_path, keys=keys)
